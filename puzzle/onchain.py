@@ -14,29 +14,29 @@ _TIMEOUT = 20
 _UA = {"User-Agent": "btc-puzzle-agent/0.1"}
 
 
-def _get(path):
-    req = urllib.request.Request(API + path, headers=_UA)
+def _get(path, base=API):
+    req = urllib.request.Request(base + path, headers=_UA)
     with urllib.request.urlopen(req, timeout=_TIMEOUT) as resp:
         return json.loads(resp.read().decode())
 
 
-def address_info(addr):
-    return _get(f"/address/{addr}")
+def address_info(addr, base=API):
+    return _get(f"/address/{addr}", base)
 
 
-def utxos(addr):
+def utxos(addr, base=API):
     """Lista de UTXOs. Retorna None se o endereço tiver UTXOs demais
     (a API da Esplora responde 400 acima do limite dela)."""
     try:
-        return _get(f"/address/{addr}/utxo")
+        return _get(f"/address/{addr}/utxo", base)
     except urllib.error.HTTPError as e:
         if e.code == 400:
             return None  # endereço com UTXOs demais para o endpoint
         raise
 
 
-def tx(txid):
-    return _get(f"/tx/{txid}")
+def tx(txid, base=API):
+    return _get(f"/tx/{txid}", base)
 
 
 def parse_pubkey_script(script_hex: str):
@@ -60,14 +60,14 @@ def parse_pubkey_script(script_hex: str):
     return None
 
 
-def pubkeys_from_utxos(addr, max_tx=3):
+def pubkeys_from_utxos(addr, max_tx=3, base=API):
     """Procura pubkeys expostas nos UTXOs do endereço (até max_tx consultas)."""
-    listing = utxos(addr)
+    listing = utxos(addr, base)
     if listing is None:
         return None  # indica 'não foi possível listar UTXOs'
     out = []
     for u in listing[:max_tx]:
-        t = tx(u["txid"])
+        t = tx(u["txid"], base)
         vo = t["vout"][u["vout"]]
         parsed = parse_pubkey_script(vo["scriptpubkey"])
         if parsed:

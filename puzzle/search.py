@@ -30,17 +30,24 @@ class Target:
 
     @classmethod
     def from_pubkey_hex(cls, hexstr: str):
-        """A partir de pubkey comprimida em hex (33 bytes, prefixo 02/03)."""
+        """A partir de pubkey em hex: comprimida (33, 02/03) ou não (65, 04)."""
         raw = bytes.fromhex(hexstr)
-        if len(raw) != 33 or raw[0] not in (2, 3):
-            raise ValueError("esperada pubkey comprimida em hex (33 bytes, 02/03)")
-        x = int.from_bytes(raw[1:], "big")
-        y_sq = (pow(x, 3, P) + 7) % P
-        y = pow(y_sq, (P + 1) // 4, P)
-        if (y * y) % P != y_sq:
-            raise ValueError("X informado não está na curva secp256k1")
-        if (y & 1) != (raw[0] & 1):
-            y = P - y  # ajusta o y ao prefixo informado
+        if len(raw) == 33 and raw[0] in (2, 3):
+            x = int.from_bytes(raw[1:], "big")
+            y_sq = (pow(x, 3, P) + 7) % P
+            y = pow(y_sq, (P + 1) // 4, P)
+            if (y * y) % P != y_sq:
+                raise ValueError("X informado não está na curva secp256k1")
+            if (y & 1) != (raw[0] & 1):
+                y = P - y  # ajusta o y ao prefixo informado
+            return cls(pubkey=(x, y))
+        if len(raw) == 65 and raw[0] == 4:
+            x = int.from_bytes(raw[1:33], "big")
+            y = int.from_bytes(raw[33:], "big")
+        else:
+            raise ValueError("esperada pubkey em hex (33 bytes 02/03 ou 65 bytes 04)")
+        if (y * y - pow(x, 3, P) - 7) % P != 0:
+            raise ValueError("ponto não está na curva secp256k1")
         return cls(pubkey=(x, y))
 
     @classmethod

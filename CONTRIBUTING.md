@@ -28,28 +28,22 @@ cd btc-puzzle-agent
 git checkout -b feature/minha-ferramenta
 ```
 
-### 2. Interface de adaptador (o ponto de encaixe padrão)
+### 2. Interface de extensão (o ponto de encaixe padrão)
 
-Para plugar um motor novo (GPU, cluster, cloud), implemente uma função que
-retorna o mesmo contrato de `puzzle/adapters.py`:
+Todo ponto de variabilidade é um **plugin**: solte um `.py` em `plugins/`
+(ou `~/.btc-puzzle-agent/plugins/`) com uma função `register(registry)`.
+Guia completo com exemplos e o contrato de cada interface:
+**[`docs/EXTENSIONS.md`](docs/EXTENSIONS.md)**.
 
-```python
-# retorno esperado
-{
-    "cmd": [...],           # comando executado (para o relatório)
-    "stdout": "...",        # output do motor
-    "stderr": "...",
-    "returncode": 0,
-    "candidates": [int, ...],  # chaves privadas candidatas (ints)
-}
-```
+Resumo dos três pontos:
 
-- Extraia candidatas com `puzzle.adapters.extract_candidates` (ou escreva um
-  parser próprio — mas ignore linhas de pubkey, é falso positivo clássico).
-- Registre o motor no subcomando `run-adapter` (`puzzle.py`) e na detecção
-  de `available_tools()`.
-- Se o motor não estiver instalado, falhe com `RuntimeError` apontando para
-  o repo/docompile — nunca falhe silencioso.
+- **Engine** (como o range é varrido): implemente
+  `run(target_info, start, end, options, progress) ->
+  {'candidates': [int], 'stats': {...}}` — o núcleo valida tudo.
+- **Recon** (reconhecimento on-chain): `resolve(address, pubkey_hex)` pode
+  preencher a pubkey exposta (P2PK/P2TR) a partir de dados públicos.
+- **Reporter** (observabilidade): `report(event, payload)` — eventos do
+  pipeline, incluindo `match` (só depois da validação do núcleo).
 
 ### 3. Testes obrigatórios
 

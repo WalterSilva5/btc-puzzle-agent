@@ -1,0 +1,25 @@
+{
+  "target": {
+    "address": null,
+    "pubkey": null,
+    "range": {
+      "start": "0x1000000000000000",
+      "end": "0x10000000186a0000"
+    }
+  },
+  "recon": {"name": "blockstream", "options": {}},
+  "engine": {
+    "name": "python",
+    "options": {
+      "workers": 24,
+      "unit_size": 1000000,
+      "checkpoint": "progress.json",
+      "resume": false
+    }
+  },
+  "reporters": [
+    {"name": "console"},
+    {"name": "jsonl", "options": {"path": "events.jsonl"}}
+  ],
+  "_comentario": "exemplo: varre 24M chaves a partir de 2^60 (range pequeno, para demonstrar). Preencha address OU pubkey do alvo. motores: python | kangaroo | keyhunt | stub"
+}

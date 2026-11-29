@@ -175,42 +175,92 @@ def cmd_onchain(args):
     return 0
 
 
-def cmd_run_adapter(args):
-    """Executa um motor dedicado e valida as candidatas contra o alvo."""
-    import puzzle.adapters as adapters
-    target = _target_from_args(args.target, args.pubkey)
-    try:
-        if args.tool == "demo":
-            if not args.planted:
-                print("[!] --planted é obrigatório no modo demo", file=sys.stderr)
-                return 2
-            result = adapters.run_stub(args.start, args.end, int(args.planted, 16))
-        elif args.tool == "kangaroo":
-            if not args.pubkey:
-                print("[!] kangaroo exige --pubkey", file=sys.stderr)
-                return 2
-            result = adapters.run_kangaroo(args.start, args.end, args.pubkey,
-                                           threads=args.threads)
-        else:  # keyhunt
-            if not args.target:
-                print("[!] keyhunt exige --target", file=sys.stderr)
-                return 2
-            result = adapters.run_keyhunt(args.start, args.end, args.target,
-                                          threads=args.threads)
-    except (RuntimeError, subprocess.TimeoutExpired) as e:
-        print(f"[!] {e}", file=sys.stderr)
+def cmd_plugins(args):
+    """Lista as extensões disponíveis (builtin + drop-in do usuário)."""
+    from puzzle.plugin_loader import discover
+    registry = discover()
+    listing = registry.listing()
+    icons = {"engine": "⚙", "recon": "🔎", "reporter": "📡"}
+    for kind, items in listing.items():
+        print(f"{icons[kind]} {kind}:")
+        if not items:
+            print("  (nenhuma)")
+        for name, meta in sorted(items.items()):
+            print(f"  {name:14} {meta['description']}")
+    return 0
+
+
+def cmd_run(args):
+    """Executa o pipeline completo a partir de um arquivo de configuração.
+
+    Componível: recon + engine + reporters definidos no JSON (ver
+    agent.example.json e docs/EXTENSIONS.md).
+    """
+    from puzzle.core import Pipeline
+    from puzzle.plugin_loader import discover
+
+    with open(args.config) as f:
+        cfg = json.load(f)
+
+    target_cfg = cfg.get("target", {})
+    range_cfg = target_cfg.get("range", {})
+    if not range_cfg:
+        print("[!] configuração sem target.range", file=sys.stderr)
         return 2
 
-    print("comando:", " ".join(str(c) for c in result["cmd"]))
-    candidates = result["candidates"]
-    print(f"candidatas extraídas: {len(candidates)}")
-    for k in candidates:
-        if target.matches(k, pubkey_point(k)):
-            _report_found(k)
-            return 0
-    print("nenhuma candidata bateu no alvo (candidatas inválidas são "
-          "descartadas — nunca reportadas).")
-    return 1
+    pipeline = Pipeline(discover())
+    pipeline.set_target(
+        address=target_cfg.get("address"),
+        pubkey_hex=target_cfg.get("pubkey"),
+        start=int(str(range_cfg["start"]), 0),
+        end=int(str(range_cfg["end"]), 0),
+    )
+    if cfg.get("recon"):
+        pipeline.use_recon(cfg["recon"]["name"], **cfg["recon"].get("options", {}))
+    pipeline.use_engine(cfg["engine"]["name"], **cfg["engine"].get("options", {}))
+    for reporter_cfg in cfg.get("reporters", []):
+        pipeline.use_reporter(reporter_cfg["name"],
+                              **reporter_cfg.get("options", {}))
+
+    result = pipeline.run()
+    # O ConsoleReporter já imprimiu os matches; aqui só o código de saída.
+    if not result["found"]:
+        print("[run] nenhuma chave validada no range.")
+        return 1
+    return 0
+
+
+def cmd_run_adapter(args):
+    """Executa um motor dedicado e valida as candidatas contra o alvo.
+
+    Reescrito sobre o Pipeline: o fluxo é idêntico ao `run` configurado
+    (engine + validação inegociável + reporters).
+    """
+    from puzzle.core import Pipeline
+    from puzzle.plugin_loader import discover
+
+    engine_name = {"demo": "stub"}.get(args.tool, args.tool)
+    if engine_name == "stub" and not args.planted:
+        print("[!] --planted é obrigatório no modo demo", file=sys.stderr)
+        return 2
+    if engine_name == "kangaroo" and not args.pubkey:
+        print("[!] kangaroo exige --pubkey", file=sys.stderr)
+        return 2
+    if engine_name == "keyhunt" and not args.target:
+        print("[!] keyhunt exige --target", file=sys.stderr)
+        return 2
+
+    options = {"threads": args.threads}
+    if args.planted:
+        options["planted"] = args.planted
+
+    pipeline = Pipeline(discover())
+    pipeline.set_target(address=args.target, pubkey_hex=args.pubkey,
+                        start=args.start, end=args.end)
+    pipeline.use_engine(engine_name, **options)
+    pipeline.use_reporter("console")
+    result = pipeline.run()
+    return 0 if result["found"] else 1
 
 
 def cmd_demo(args):
@@ -291,6 +341,14 @@ def main():
     p.add_argument("--planted", help="só no modo demo: chave plantada em hex")
     p.add_argument("--threads", type=int, default=8)
     p.set_defaults(func=cmd_run_adapter)
+
+    p = sub.add_parser("plugins", help="lista extensões disponíveis (engines/recons/reporters)")
+    p.set_defaults(func=cmd_plugins)
+
+    p = sub.add_parser("run", help="executa pipeline a partir de agent.json (componível)")
+    p.add_argument("--config", default="agent.json",
+                   help="arquivo de configuração (ver agent.example.json)")
+    p.set_defaults(func=cmd_run)
 
     args = ap.parse_args()
     sys.exit(args.func(args))

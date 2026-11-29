@@ -1,10 +1,10 @@
 # btc-puzzle-agent
 
-Orquestrador para resolver desafios públicos de chave privada Bitcoin
-("puzzle transactions") — desafios que **divulgam o intervalo de chaves e o
-endereço** para quem encontrar a chave. O agente divide o intervalo, varre
-em paralelo com checkpoint retomável e valida toda chave candidata contra o
-endereço antes de reportar.
+Framework colaborativo e **extensível** para resolver desafios públicos de
+chave privada Bitcoin ("puzzle transactions") — desafios que **divulgam o
+intervalo de chaves e o endereço** para quem encontrar a chave. Pipeline
+componível (recon → engine → validação → reporters), plugins drop-in,
+checkpoint retomável e adaptação a motores dedicados.
 
 > **Escopo**: só para desafios públicos (funds oferecidos a quem achar a
 > chave) ou carteiras próprias. O framework não "quebra" criptografia — a
@@ -13,19 +13,34 @@ endereço antes de reportar.
 ## Arquitetura
 
 ```
-puzzle.py            CLI (address | validate | split | search | onchain | run-adapter | demo)
+puzzle.py            CLI (address | validate | split | search | onchain | run-adapter | plugins | run | demo)
 puzzle/
+  core.py            núcleo componível: Engine/Recon/Reporter + Registry + Pipeline
+  plugin_loader.py   descoberta de extensões (builtin + plugins/ + ~/.btc-puzzle-agent)
   secp256k1.py       curva (soma afim, double-and-add, serialização)
   ripemd160.py       RIPEMD-160 puro (fallback quando OpenSSL não expõe)
   address.py         hash160, base58check, bech32, WIF, decodificação de endereços
   workplan.py        divisão determinística do range + checkpoint atômico
   search.py          motor de varredura (multiprocessing, P(k+1)=P(k)+G)
-  onchain.py         consulta ao explorador público + parsing de scripts P2PK/P2TR
-  adapters.py        orquestração de motores dedicados (Kangaroo/keyhunt) + stub
+  onchain.py         consulta a exploradores públicos (base configurável)
+  adapters.py        execução de motores externos + extração de candidatas
+  plugins/           extensões builtin (cada arquivo é um plugin com register())
+    python_engine    engine CPU com checkpoint retomável
+    kangaroo_engine  Pollard's Kangaroo (pubkey exposta)
+    keyhunt_engine   BSGS (só hash160)
+    stub_engine      motor simulado para testar o encanamento
+    blockstream_recon / mempool_recon   pubkey exposta + dados públicos
+    console_reporter / jsonl_reporter / webhook_reporter
 tests/
   test_pipeline.py   vetores RIPEMD-160/secp256k1/BIP173 + stub end-to-end
+  test_plugins.py    descoberta, registro, pipeline e validação de candidatas
   fake_worker.py     motor simulado para testar adaptadores sem GPU
 ```
+
+**Extensível por design**: todo ponto de variabilidade é um plugin
+(engine/recon/reporter) solto em `plugins/` — builtin é plugin que veio no
+pacote. A **validação é a única coisa não plugável** (regra de segurança).
+Guia completo: [`docs/EXTENSIONS.md`](docs/EXTENSIONS.md).
 
 ## Uso
 
@@ -50,6 +65,13 @@ python3 puzzle.py search --start ... --end ... --target ... --resume
 
 # dados públicos do endereço + detecção de pubkey exposta (blockstream.info)
 python3 puzzle.py onchain --target <endereço>
+
+# extensões disponíveis (engines / recons / reporters)
+python3 puzzle.py plugins
+
+# pipeline completo configurável (componível por agent.json)
+cp agent.example.json agent.json   # edite alvo, range, engine, reporters
+python3 puzzle.py run --config agent.json
 
 # executa motor dedicado e valida as candidatas contra o alvo
 python3 puzzle.py run-adapter --tool kangaroo --pubkey <hex> --start <N> --end <N>
@@ -78,10 +100,28 @@ Fluxo recomendado com GPU: rode a ferramenta no range → pegue a chave
 candidata → **valide aqui** com `puzzle.py validate` antes de considerar
 resolvido (a ferramenta certa nunca erra, mas o transcritor manual sim).
 
+# Instruções
+- `docs/EXTENSIONS.md` — guia completo de extensões (engine/recon/reporter)
+- `CONTRIBUTING.md` — regras de contribuição e testes
+- `AGENT_PROMPT.md` — prompt para operar com agente de IA
+
+# Extensões
+
+```bash
+python3 puzzle.py plugins    # lista engines/recons/reporters descobertos
+```
+
+Plugins drop-in: crie `plugins/meu_motor.py` com `register(registry)` —
+o loader descobre builtin (`puzzle/plugins/`), projeto (`plugins/`) e
+global (`~/.btc-puzzle-agent/plugins/`). Builtin é sobrescrito por plugin
+de usuário com o mesmo `name`.
+
 ## Segurança
 
 - A chave encontrada é sigilosa até você decidir o que fazer com ela
   (o CLI só imprime no seu terminal).
 - Nenhuma transação é criada ou enviada pelo framework.
+- A validação é feita no núcleo e não é plugável — toda candidata de
+  qualquer engine deriva o endereço completo antes de virar "match".
 - Checkpoint e logs ficam em disco local; não poste a chave em nenhum lugar
   sem decidir antes (fundos em puzzle virados ficam vulneráveis a snipers).
